@@ -6,7 +6,12 @@
 
 **Nova** is a lightweight, Jarvis-style cross-platform AI desktop assistant for **macOS** and **Windows**—built with **Tauri v2 + React + TypeScript + Tailwind CSS** and a **Python FastAPI + WebSocket** backend.
 
+![Nova Banner](./docs/assets/social-preview.png)
+
 It combines an always-ready **Floating Spotlight HUD**, a **Full System Dashboard** with animated 3D personas, **offline desktop automation** (runs without any API key), **bilingual English/Urdu voice control** (`"Hey Nova"`), and a **Mobile Remote PWA**.
+
+### Desktop Dashboard Preview
+![Nova Desktop Dashboard](./docs/assets/nova-dashboard.jpg)
 
 ---
 
