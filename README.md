@@ -10,9 +10,6 @@
 
 It combines an always-ready **Floating Spotlight HUD**, a **Full System Dashboard** with animated 3D personas, **offline desktop automation** (runs without any API key), **bilingual English/Urdu voice control** (`"Hey Nova"`), and a **Mobile Remote PWA**.
 
-### Desktop Dashboard Preview
-![Nova Desktop Dashboard](./docs/assets/nova-dashboard.jpg)
-
 ---
 
 ## Key Features
