@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nova-backend"
+version = "0.1.0"
+description = "Nova cross-platform AI desktop assistant backend"
+requires-python = ">=3.9"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.6.0",
+    "psutil>=6.0.0",
+    "httpx>=0.27.0",
+    "websockets>=13.0",
+    "python-dotenv>=1.0.1",
+    "keyring>=25.0.0",
+]
+
+[project.optional-dependencies]
+ai = [
+    "openai>=1.50.0",
+    "google-genai>=0.3.0",
+]
+automation = [
+    "pynput>=1.7.7",
+    "mss>=9.0.1",
+    "pillow>=10.4.0",
+]
+voice = [
+    "faster-whisper>=1.0.3",
+    "edge-tts>=6.1.12",
+    "sounddevice>=0.5.0",
+    "numpy>=1.26.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "pytest-asyncio>=0.24.0",
+    "ruff>=0.7.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
