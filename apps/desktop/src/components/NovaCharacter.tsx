@@ -7,12 +7,19 @@ interface NovaCharacterProps {
   persona: PersonaType;
   state: NovaState;
   size?: "sm" | "lg";
+  audioLevel?: number;
 }
 
 const AVATAR_SRC: Record<PersonaType, string> = {
   male: "/avatars/nova_male.png",
   female: "/avatars/nova_female.png",
   bot: "/avatars/nova_bot.png",
+};
+
+const MOUTH_POS: Record<PersonaType, { top: string; left: string }> = {
+  male: { top: "48%", left: "50%" },
+  female: { top: "51%", left: "50%" },
+  bot: { top: "48%", left: "50%" },
 };
 
 const STATE_RING: Record<NovaState, string> = {
@@ -26,11 +33,13 @@ export const NovaCharacter: React.FC<NovaCharacterProps> = ({
   persona,
   state,
   size = "lg",
+  audioLevel = 0,
 }) => {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const ring = STATE_RING[state];
   const isSpeaking = state === "speaking";
   const isListening = state === "listening";
+  const mouth = MOUTH_POS[persona];
 
   if (size === "sm") {
     return (
@@ -56,7 +65,6 @@ export const NovaCharacter: React.FC<NovaCharacterProps> = ({
       onMouseLeave={() => setTilt({ x: 0, y: 0 })}
       className="relative flex items-end justify-center w-44 h-40 shrink-0 select-none"
     >
-      {/* Subtle bottom/back rim glow (never tints the face) */}
       <div
         className="absolute bottom-2 w-32 h-16 rounded-full blur-2xl opacity-50 pointer-events-none transition-colors duration-500"
         style={{ background: ring }}
@@ -72,14 +80,34 @@ export const NovaCharacter: React.FC<NovaCharacterProps> = ({
           transform: `perspective(600px) rotateY(${tilt.x}deg) rotateX(${tilt.y}deg)`,
         }}
       >
-        <img
-          src={AVATAR_SRC[persona]}
-          alt={`Nova ${persona} persona`}
-          className={`w-40 h-40 object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)] ${
-            isSpeaking ? "char-speak-pulse" : "char-alive"
-          }`}
-          draggable={false}
-        />
+        <div className={`relative w-40 h-40 ${isSpeaking ? "char-speak-pulse" : "char-alive"}`}>
+          <img
+            src={AVATAR_SRC[persona]}
+            alt={`Nova ${persona} persona`}
+            className="w-40 h-40 object-contain object-bottom drop-shadow-[0_8px_18px_rgba(0,0,0,0.7)]"
+            draggable={false}
+          />
+
+          {/* Real-time lip-sync mouth overlay when speaking */}
+          {isSpeaking && (
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+              style={{ top: mouth.top, left: mouth.left }}
+            >
+              {persona === "bot" ? (
+                <div
+                  className="w-5 rounded-full bg-cyan-300/85 shadow-[0_0_8px_#22d3ee] transition-all duration-75"
+                  style={{ height: `${Math.max(3, 3 + audioLevel * 7)}px` }}
+                />
+              ) : (
+                <div
+                  className="w-3.5 rounded-full bg-[#3b1518]/85 border border-[#b96b6b]/50 transition-all duration-75"
+                  style={{ height: `${Math.max(2, 2 + audioLevel * 6)}px` }}
+                />
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {isSpeaking && (

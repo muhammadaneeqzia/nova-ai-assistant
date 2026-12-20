@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AppWindow,
@@ -23,11 +23,13 @@ import {
   Minus,
   Play,
   Plug,
+  Power,
   QrCode,
   Search,
   Send,
   Settings,
   Sparkles,
+  Square,
   Volume2,
   VolumeX,
   Wifi,
@@ -52,11 +54,13 @@ interface DashboardViewProps {
   connected: boolean;
   stats: SystemStats | null;
   messages: ChatMessage[];
+  liveTranscript?: string;
   pending: PendingConfirmation | null;
   input: string;
   micActive: boolean;
   ttsEnabled: boolean;
   persona: PersonaType;
+  audioLevel?: number;
   voices: VoicePreset[];
   voiceConfig: VoiceConfig;
   detectedPitchHz: number | null;
@@ -69,7 +73,11 @@ interface DashboardViewProps {
   onToggleMic: () => void;
   onToggleTts: () => void;
   onSwitchToSpotlight: () => void;
+  onStopSpeaking: () => void;
+  onMinimize: () => void;
+  onMaximize: () => void;
   onHide: () => void;
+  onQuit: () => void;
   onConfirm: (actionId: string, approved: boolean) => void;
 }
 
@@ -98,11 +106,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   connected,
   stats,
   messages,
+  liveTranscript = "",
   pending,
   input,
   micActive,
   ttsEnabled,
   persona,
+  audioLevel = 0,
   voices,
   voiceConfig,
   detectedPitchHz,
@@ -115,11 +125,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onToggleMic,
   onToggleTts,
   onSwitchToSpotlight,
+  onStopSpeaking,
+  onMinimize,
+  onMaximize,
   onHide,
+  onQuit,
   onConfirm,
 }) => {
   const [activeNav, setActiveNav] = useState<string>("home");
   const [cpuHistory, setCpuHistory] = useState<number[]>([18, 22, 19, 25, 21, 18]);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, pending, liveTranscript]);
   const [plugins, setPlugins] = useState<Record<string, boolean>>({
     "Browser Automation": true,
     "File Organizer": true,
@@ -148,15 +167,30 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .reverse();
 
   return (
-    <div className="h-full w-full p-2">
+    <div className="h-full w-full">
       <div className="nova-glass w-full h-full rounded-2xl flex overflow-hidden text-slate-100">
         {/* Left Navigation Sidebar */}
         <aside className="w-52 shrink-0 border-r border-white/10 bg-[#060a12]/85 flex flex-col justify-between p-3.5">
           <div className="space-y-3">
             <div className="flex items-center gap-1.5 px-1">
-              <span className="h-2.5 w-2.5 rounded-full bg-rose-500/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-amber-400/80" />
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500/80" />
+              <button
+                type="button"
+                onClick={onHide}
+                className="h-3 w-3 rounded-full bg-rose-500/85 hover:bg-rose-400 transition"
+                title="Close to Background (Esc)"
+              />
+              <button
+                type="button"
+                onClick={onMinimize}
+                className="h-3 w-3 rounded-full bg-amber-400/85 hover:bg-amber-300 transition"
+                title="Minimize Window"
+              />
+              <button
+                type="button"
+                onClick={onMaximize}
+                className="h-3 w-3 rounded-full bg-emerald-500/85 hover:bg-emerald-400 transition"
+                title="Maximize / Restore Window"
+              />
             </div>
 
             <div data-tauri-drag-region className="flex items-center gap-2.5 px-1 cursor-move">
@@ -233,6 +267,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              {novaState === "speaking" && (
+                <button
+                  type="button"
+                  onClick={onStopSpeaking}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 px-2 py-1.5 text-[11px] text-rose-200 transition"
+                  title="Stop Nova Speaking"
+                >
+                  <Square className="h-3 w-3 fill-current" />
+                  Stop
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onSwitchToSpotlight}
@@ -273,9 +318,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 type="button"
                 onClick={onHide}
                 className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 transition"
-                title="Sleep to Background (Esc)"
+                title="Hide to Background (Esc)"
               >
                 <Minus className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onQuit}
+                className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 border border-rose-400/30 text-rose-300 transition"
+                title="Exit Nova Completely"
+              >
+                <Power className="h-3.5 w-3.5" />
               </button>
             </div>
           </header>
@@ -324,7 +377,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     )}
                   </div>
                 </div>
-                <NovaCharacter persona={persona} state={novaState} size="lg" />
+                <NovaCharacter persona={persona} state={novaState} size="lg" audioLevel={audioLevel} />
               </div>
 
               {/* 6-Card Live System Telemetry Strip */}
@@ -477,7 +530,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       ))
                     )}
+                    {liveTranscript && (
+                      <div className="flex flex-col items-end">
+                        <div className="max-w-[85%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed bg-emerald-500/15 border border-emerald-400/35 text-emerald-100 italic">
+                          {liveTranscript}...
+                        </div>
+                      </div>
+                    )}
                     {pending && <ConfirmationCard pending={pending} onDecision={onConfirm} />}
+                    <div ref={chatEndRef} />
                   </div>
 
                   <form

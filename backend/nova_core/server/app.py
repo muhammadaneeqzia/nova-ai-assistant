@@ -25,6 +25,7 @@ from nova_core.voice import (
     synthesize_speech_bytes,
     transcribe_audio_bytes,
 )
+from nova_core.voice.tts import stop_native_audio
 
 
 class ChatRequest(BaseModel):
@@ -65,9 +66,11 @@ def create_app(
     memory: Optional[MemoryStore] = None,
     enable_voice_listener: bool = False,
 ) -> FastAPI:
-    nova_agent = agent or NovaAgent()
     store = memory or MemoryStore()
+    nova_agent = agent or NovaAgent(memory=store)
     ws_clients: set[WebSocket] = set()
+    voice_lock = asyncio.Lock()
+    voice_session_id = f"voice_{id(store)}"
     voice_prefs: dict[str, Any] = {
         "voice": "en-US-AndrewNeural",
         "rate_percent": 0,
@@ -86,32 +89,42 @@ def create_app(
         for client in dead:
             ws_clients.discard(client)
 
-    async def speak_native(text: str) -> None:
-        if not voice_prefs.get("tts_enabled", True):
-            return
-        try:
-            listener.mute_for(min(8.0, max(2.0, len(text) / 14.0)))
+    async def speak_synced(
+        text: str,
+        response_payload: dict[str, Any],
+    ) -> None:
+        listener.set_speaking(True, last_reply=text)
+        audio = b""
+        if voice_prefs.get("tts_enabled", True):
+            try:
+                audio = await synthesize_speech_bytes(
+                    text,
+                    voice=voice_prefs["voice"],
+                    rate_percent=voice_prefs["rate_percent"],
+                    pitch_hz=voice_prefs["pitch_hz"],
+                )
+            except Exception as exc:
+                print(f"[Nova Voice] TTS error: {exc!r}", flush=True)
+
+        # Emit text + speaking state at the exact moment audio starts playing
+        await broadcast(response_payload)
+        if audio:
+            await broadcast({"type": "state", "state": "speaking"})
             print(f"[Nova Voice] Speaking: {text!r}", flush=True)
-            audio = await synthesize_speech_bytes(
-                text,
-                voice=voice_prefs["voice"],
-                rate_percent=voice_prefs["rate_percent"],
-                pitch_hz=voice_prefs["pitch_hz"],
-            )
-            if audio:
-                await asyncio.to_thread(play_audio_native, audio)
-        except Exception as exc:
-            print(f"[Nova Voice] TTS error: {exc!r}", flush=True)
+            await asyncio.to_thread(play_audio_native, audio, True)
+        listener.set_speaking(False, last_reply=text)
+        await broadcast({"type": "state", "state": "listening"})
 
     async def process_voice_command(command: str) -> None:
-        await broadcast({"type": "user_message", "content": command})
-        await broadcast({"type": "state", "state": "thinking"})
-        history = store.get_history("desktop")
-        store.add_message("desktop", "user", command)
-        result = await nova_agent.run_turn(command, history=history, session_id="desktop")
-        store.add_message("desktop", "assistant", result.reply)
-        await broadcast(
-            {
+        async with voice_lock:
+            await broadcast({"type": "live_transcript", "text": ""})
+            await broadcast({"type": "user_message", "content": command})
+            await broadcast({"type": "state", "state": "thinking"})
+            history = store.get_history(voice_session_id, limit=4)
+            store.add_message(voice_session_id, "user", command)
+            result = await nova_agent.run_turn(command, history=history, session_id=voice_session_id)
+            store.add_message(voice_session_id, "assistant", result.reply)
+            payload = {
                 "type": "response",
                 "source": "voice",
                 "reply": result.reply,
@@ -120,28 +133,25 @@ def create_app(
                     asdict(result.pending_confirmation) if result.pending_confirmation else None
                 ),
             }
-        )
-        await broadcast({"type": "state", "state": "speaking"})
-        await speak_native(result.reply)
-        await broadcast({"type": "state", "state": "listening"})
+            await speak_synced(result.reply, payload)
 
     async def handle_wake(command: str) -> None:
         await broadcast({"type": "wake", "command": command})
         if command:
             await process_voice_command(command)
         else:
-            await broadcast({"type": "state", "state": "listening"})
             reply = "Yes, I'm listening."
-            await broadcast(
-                {
-                    "type": "response",
-                    "source": "voice",
-                    "reply": reply,
-                    "tool_events": [],
-                    "pending_confirmation": None,
-                }
-            )
-            await speak_native(reply)
+            payload = {
+                "type": "response",
+                "source": "voice",
+                "reply": reply,
+                "tool_events": [],
+                "pending_confirmation": None,
+            }
+            await speak_synced(reply, payload)
+
+    async def handle_partial(partial_text: str) -> None:
+        await broadcast({"type": "live_transcript", "text": partial_text})
 
     async def handle_sleep() -> None:
         await broadcast({"type": "sleep"})
@@ -151,6 +161,7 @@ def create_app(
         on_wake=handle_wake,
         on_command=process_voice_command,
         on_sleep=handle_sleep,
+        on_partial=handle_partial,
     )
 
     @asynccontextmanager
@@ -271,14 +282,25 @@ def create_app(
         return {"status": "ok", "config": voice_prefs}
 
     @app.post("/api/voice/toggle", dependencies=[Depends(verify_remote_token)])
-    def voice_toggle(enabled: bool = True) -> dict[str, Any]:
+    def voice_toggle(enabled: bool = True, awake: Optional[bool] = None) -> dict[str, Any]:
         listener.set_enabled(enabled)
+        if awake is not None:
+            listener.set_awake(awake)
         return {"enabled": listener.enabled, "awake": listener.awake}
+
+    @app.post("/api/voice/stop", dependencies=[Depends(verify_remote_token)])
+    async def voice_stop() -> dict[str, Any]:
+        stop_native_audio()
+        listener.set_speaking(False)
+        await broadcast({"type": "state", "state": "idle"})
+        return {"stopped": True}
 
     @app.websocket("/ws/chat")
     async def ws_chat(websocket: WebSocket) -> None:
         await websocket.accept()
         ws_clients.add(websocket)
+        if listener.enabled:
+            listener.set_awake(True)
         try:
             while True:
                 payload = await websocket.receive_json()

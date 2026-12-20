@@ -91,7 +91,7 @@ def stop_native_audio() -> None:
     _ACTIVE_PLAYER = None
 
 
-def play_audio_native(audio_bytes: bytes) -> None:
+def play_audio_native(audio_bytes: bytes, wait: bool = False) -> None:
     """Play MP3 audio using built-in OS tools, stopping any previous playback first."""
     global _ACTIVE_PLAYER
     if not audio_bytes:
@@ -113,3 +113,10 @@ def play_audio_native(audio_bytes: bytes) -> None:
             f"$p.Open('{tmp_path}'); $p.Play(); Start-Sleep -Seconds 6"
         )
         _ACTIVE_PLAYER = subprocess.Popen(["powershell", "-NoProfile", "-Command", ps_cmd])
+
+    if wait and _ACTIVE_PLAYER is not None:
+        _ACTIVE_PLAYER.wait()
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass

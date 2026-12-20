@@ -21,6 +21,29 @@ fn hide_nova_hud(app: AppHandle) {
 }
 
 #[tauri::command]
+fn minimize_nova_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.minimize();
+    }
+}
+
+#[tauri::command]
+fn toggle_maximize_nova_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+        } else {
+            let _ = window.maximize();
+        }
+    }
+}
+
+#[tauri::command]
+fn quit_nova_app(app: AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
 fn set_window_mode(app: AppHandle, mode: String) {
     if let Some(window) = app.get_webview_window("main") {
         let (w, h) = if mode == "dashboard" {
@@ -39,6 +62,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             show_nova_hud,
             hide_nova_hud,
+            minimize_nova_window,
+            toggle_maximize_nova_window,
+            quit_nova_app,
             set_window_mode
         ])
         .plugin(
