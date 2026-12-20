@@ -27,6 +27,36 @@ async function hideHud(): Promise<void> {
   }
 }
 
+async function minimizeWindow(): Promise<void> {
+  try {
+    await invoke("minimize_nova_window");
+  } catch {
+    // Running outside Tauri
+  }
+}
+
+async function toggleMaximizeWindow(): Promise<void> {
+  try {
+    await invoke("toggle_maximize_nova_window");
+  } catch {
+    // Running outside Tauri
+  }
+}
+
+async function quitApp(): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/voice/stop`, { method: "POST" });
+    await fetch(`${API_BASE}/api/voice/toggle?enabled=false&awake=false`, { method: "POST" });
+  } catch {
+    // ignore
+  }
+  try {
+    await invoke("quit_nova_app");
+  } catch {
+    // Running outside Tauri
+  }
+}
+
 async function switchTauriMode(mode: "spotlight" | "dashboard"): Promise<void> {
   try {
     await invoke("set_window_mode", { mode });
@@ -65,10 +95,24 @@ export function App() {
     return { voice: "en-US-AndrewNeural", pitchHz: 0, ratePercent: 0 };
   });
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [liveTranscript, setLiveTranscript] = useState("");
   const [pending, setPending] = useState<PendingConfirmation | null>(null);
+  const [audioLevel, setAudioLevel] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const sessionIdRef = useRef<string>(crypto.randomUUID());
+
+  useEffect(() => {
+    if (novaState !== "speaking") {
+      setAudioLevel(0);
+      return;
+    }
+    const id = setInterval(() => {
+      setAudioLevel(0.25 + Math.random() * 0.75);
+    }, 90);
+    return () => clearInterval(id);
+  }, [novaState]);
 
   useEffect(() => {
     try {
@@ -106,6 +150,19 @@ export function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const stopSpeaking = useCallback(async () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setNovaState(micActive ? "listening" : "idle");
+    try {
+      await fetch(`${API_BASE}/api/voice/stop`, { method: "POST" });
+    } catch {
+      // ignore
+    }
+  }, [micActive]);
 
   const speakReply = useCallback(
     async (text: string) => {
@@ -158,7 +215,7 @@ export function App() {
       setInput("");
 
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ message: trimmed, session_id: "desktop" }));
+        wsRef.current.send(JSON.stringify({ message: trimmed, session_id: sessionIdRef.current }));
         return;
       }
 
@@ -167,7 +224,7 @@ export function App() {
         const res = await fetch(`${API_BASE}/api/chat`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: trimmed, session_id: "desktop" }),
+          body: JSON.stringify({ message: trimmed, session_id: sessionIdRef.current }),
         });
         const data = await res.json();
         const reply = data.reply ?? "No response.";
@@ -240,7 +297,13 @@ export function App() {
       if (!active) return;
       const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
-      ws.onopen = () => active && setConnected(true);
+      ws.onopen = () => {
+        if (!active) return;
+        setConnected(true);
+        fetch(`${API_BASE}/api/voice/toggle?enabled=${micActive}&awake=${micActive}`, {
+          method: "POST",
+        }).catch(() => {});
+      };
       ws.onclose = () => {
         if (!active) return;
         setConnected(false);
@@ -251,6 +314,8 @@ export function App() {
         if (data.type === "wake") {
           showHud();
           setNovaState("listening");
+        } else if (data.type === "live_transcript") {
+          setLiveTranscript(data.text ?? "");
         } else if (data.type === "sleep") {
           setNovaState("idle");
           hideHud();
@@ -292,7 +357,9 @@ export function App() {
   }, [speakReply]);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/voice/toggle?enabled=${micActive}`, { method: "POST" }).catch(() => {});
+    fetch(`${API_BASE}/api/voice/toggle?enabled=${micActive}&awake=${micActive}`, {
+      method: "POST",
+    }).catch(() => {});
   }, [micActive]);
 
   const handleConfirm = async (actionId: string, approved: boolean) => {
@@ -326,11 +393,13 @@ export function App() {
         connected={connected}
         stats={stats}
         messages={messages}
+        liveTranscript={liveTranscript}
         pending={pending}
         input={input}
         micActive={micActive}
         ttsEnabled={ttsEnabled}
         persona={persona}
+        audioLevel={audioLevel}
         voices={voices}
         voiceConfig={voiceConfig}
         detectedPitchHz={detectedPitchHz}
@@ -343,7 +412,11 @@ export function App() {
         onToggleMic={() => setMicActive((v) => !v)}
         onToggleTts={() => setTtsEnabled((v) => !v)}
         onSwitchToSpotlight={() => setMode("spotlight")}
+        onStopSpeaking={stopSpeaking}
+        onMinimize={() => minimizeWindow()}
+        onMaximize={() => toggleMaximizeWindow()}
         onHide={() => hideHud()}
+        onQuit={quitApp}
         onConfirm={handleConfirm}
       />
     );
@@ -354,7 +427,7 @@ export function App() {
       novaState={novaState}
       micActive={micActive}
       input={input}
-      lastReply={lastAssistantMsg}
+      lastReply={liveTranscript || lastAssistantMsg}
       pending={pending}
       onInputChange={setInput}
       onSend={sendMessage}

@@ -62,15 +62,19 @@ class BackgroundVoiceListener:
         on_wake: Callable[[str], Awaitable[None]],
         on_command: Callable[[str], Awaitable[None]],
         on_sleep: Callable[[], Awaitable[None]],
+        on_partial: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         self._on_wake = on_wake
         self._on_command = on_command
         self._on_sleep = on_sleep
+        self._on_partial = on_partial
         self._enabled = True
         self._awake = False
         self._stt_language = "auto"
         self._last_pitch_hz: float | None = None
         self._muted_until: float = 0.0
+        self._is_speaking: bool = False
+        self._last_bot_reply: str = ""
         self._last_cmd_text: str = ""
         self._last_cmd_time: float = 0.0
         self._stop_event = threading.Event()
@@ -101,6 +105,14 @@ class BackgroundVoiceListener:
     def mute_for(self, seconds: float) -> None:
         """Pause mic capture while Nova is speaking to prevent self-echo loops."""
         self._muted_until = max(self._muted_until, time.monotonic() + seconds)
+
+    def set_speaking(self, speaking: bool, last_reply: str = "") -> None:
+        """Hard-gate mic input while Nova is synthesizing or playing audio."""
+        self._is_speaking = speaking
+        if last_reply:
+            self._last_bot_reply = last_reply.lower().strip()
+        if not speaking:
+            self._muted_until = time.monotonic() + 1.2
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         if self._thread and self._thread.is_alive():
@@ -147,7 +159,7 @@ class BackgroundVoiceListener:
 
                 while not self._stop_event.is_set():
                     data, _ = stream.read(block_size)
-                    if not self._enabled or time.monotonic() < self._muted_until:
+                    if not self._enabled or self._is_speaking or time.monotonic() < self._muted_until:
                         recording.clear()
                         silent_chunks = 0
                         continue
@@ -159,6 +171,27 @@ class BackgroundVoiceListener:
                     elif recording:
                         recording.append(data.copy())
                         silent_chunks += 1
+
+                    # Emit live partial transcript every ~1.0s (4 blocks) while speaking
+                    if (
+                        self._on_partial is not None
+                        and len(recording) >= 4
+                        and len(recording) % 4 == 0
+                        and silent_chunks == 0
+                        and self._loop
+                        and self._loop.is_running()
+                    ):
+                        partial_wav = _pcm_to_wav(recording)
+                        pfut = asyncio.run_coroutine_threadsafe(
+                            transcribe_audio_bytes(partial_wav, "partial.wav"),
+                            self._loop,
+                        )
+                        try:
+                            ptext = pfut.result(timeout=3)
+                            if ptext:
+                                self._dispatch(self._on_partial(ptext))
+                        except Exception:
+                            pass
 
                     should_flush = bool(recording) and (
                         silent_chunks >= SILENCE_CHUNKS_TO_STOP
@@ -190,6 +223,13 @@ class BackgroundVoiceListener:
 
                         now = time.monotonic()
                         norm_t = transcript.lower().strip()
+                        if self._last_bot_reply:
+                            bot_words = set(self._last_bot_reply.split())
+                            heard_words = set(norm_t.split())
+                            overlap = len(bot_words & heard_words) / max(1, len(heard_words))
+                            if overlap >= 0.5 or norm_t in self._last_bot_reply:
+                                print(f"[Nova Voice] Ignored self-echo: {transcript!r}", flush=True)
+                                continue
                         if norm_t == self._last_cmd_text and (now - self._last_cmd_time) < 4.0:
                             continue
                         self._last_cmd_text = norm_t

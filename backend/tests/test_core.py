@@ -40,6 +40,8 @@ def test_tool_registry_has_builtin_tools() -> None:
     assert "open_application" in names
     assert "get_system_health" in names
     assert "capture_screen" in names
+    assert "run_shell_command" in names
+    assert "web_search" in names
 
 
 def test_confirmation_gate_blocks_sensitive_tool(tmp_path: Path) -> None:
@@ -147,3 +149,42 @@ def test_offline_local_intents_without_api_key(tmp_path: Path) -> None:
     r5 = client.post("/api/chat", json={"message": "delete screenshots on my desktop"})
     assert r5.status_code == 200
     assert r5.json()["reply"]
+
+
+def test_local_memory_and_teachable_commands(tmp_path: Path) -> None:
+    memory = MemoryStore(db_path=tmp_path / "mem.db")
+    agent = NovaAgent(provider=None, memory=memory)
+    client = TestClient(create_app(agent=agent, memory=memory))
+
+    t1 = client.post("/api/chat", json={"message": "Remember my favorite editor is VS Code"})
+    assert t1.status_code == 200
+    assert "remember" in t1.json()["reply"].lower()
+
+    t2 = client.post("/api/chat", json={"message": "When I say morning check, check system health"})
+    assert t2.status_code == 200
+    assert "Learned" in t2.json()["reply"]
+
+    t3 = client.post("/api/chat", json={"message": "morning check"})
+    assert t3.status_code == 200
+    assert "CPU" in t3.json()["reply"]
+
+    t4 = client.post("/api/chat", json={"message": "Save note: deploy command is npm run build"})
+    assert t4.status_code == 200
+    assert "Memory Bucket" in t4.json()["reply"]
+
+    t5 = client.post("/api/chat", json={"message": "Show my notes"})
+    assert t5.status_code == 200
+    assert "npm run build" in t5.json()["reply"]
+
+    t6 = client.post("/api/chat", json={"message": "Generate a uuid"})
+    assert t6.status_code == 200
+    assert "Generated uuid" in t6.json()["reply"]
+
+    t7 = client.post("/api/chat", json={"message": "What is my ip?"})
+    assert t7.status_code == 200
+    assert "Local IP" in t7.json()["reply"]
+
+    # Paraphrased natural query handled by TF-IDF LocalIntentBrain (no regex match)
+    t8 = client.post("/api/chat", json={"message": "what is slowing down my pc"})
+    assert t8.status_code == 200
+    assert "Top memory usage" in t8.json()["reply"]
